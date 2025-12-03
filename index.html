@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Student PDF Compressor</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    
+    <!-- Babel -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <!-- PDF Libraries -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+    <script>
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    </script>
+
+    <style>
+        body { background-color: #f8fafc; color: #334155; }
+        .custom-range::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 20px;
+            height: 20px;
+            background: #f43f5e;
+            cursor: pointer;
+            border-radius: 50%;
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        // --- FIXED Icon Component ---
+        const Icon = ({ name, size = 24 }) => {
+            const ref = useRef(null);
+            useEffect(() => {
+                if (!window.lucide || !window.lucide.icons) return;
+
+                const pascalName = name
+                    .split('-')
+                    .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+                    .join('');
+
+                const iconDef = window.lucide.icons[pascalName];
+                
+                if (iconDef) {
+                    const svg = window.lucide.createElement(iconDef);
+                    svg.setAttribute('width', size);
+                    svg.setAttribute('height', size);
+                    ref.current.innerHTML = '';
+                    ref.current.appendChild(svg);
+                }
+            }, [name, size]);
+            return <span ref={ref} className="inline-flex align-middle"></span>;
+        };
+
+        const PDFCompressor = () => {
+            const [file, setFile] = useState(null);
+            const [status, setStatus] = useState('idle'); 
+            const [progress, setProgress] = useState(0);
+            const [compressedPdf, setCompressedPdf] = useState(null);
+            
+            // Student Details
+            const [firstName, setFirstName] = useState('');
+            const [otherNames, setOtherNames] = useState('');
+            const [matricNo, setMatricNo] = useState('');
+            const [finalFileName, setFinalFileName] = useState('');
+
+            // Compression Stats
+            const [originalSize, setOriginalSize] = useState(0);
+            const [newSize, setNewSize] = useState(0);
+            const [quality, setQuality] = useState(0.5); 
+
+            // Auto-generate Filename
+            useEffect(() => {
+                if (!file) return;
+                const fName = firstName.trim() || "Firstname";
+                const oName = otherNames.trim() || "Othername";
+                const mat = matricNo.trim() ? `(${matricNo.trim()})` : "(MatricNo)";
+                setFinalFileName(`${fName} ${oName} ${mat}`);
+            }, [firstName, otherNames, matricNo, file]);
+
+            const handleFileChange = (e) => {
+                const selected = e.target.files[0];
+                if (selected && selected.type === 'application/pdf') {
+                    
+                    // --- 4.5MB LIMIT CHECK ---
+                    const maxSize = 4.5 * 1024 * 1024; 
+                    if (selected.size > maxSize) {
+                        alert("File is too large! Please select a PDF smaller than 4.5 MB.");
+                        e.target.value = null; 
+                        return;
+                    }
+
+                    setFile(selected);
+                    setOriginalSize(selected.size);
+                    setStatus('idle');
+                    setCompressedPdf(null);
+                } else {
+                    alert("Please select a PDF file.");
+                }
+            };
+
+            const formatBytes = (bytes) => {
+                if (bytes === 0) return '0 MB';
+                const k = 1024;
+                const i = Math.floor(Math.log(bytes) / Math.log(k));
+                const sizes = ['Bytes', 'KB', 'MB', 'GB'];
+                if (i < 2 && bytes > 100000) return (bytes / (1024*1024)).toFixed(2) + ' MB';
+                return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+            };
+
+            const estimatedSize = Math.max(0, originalSize * quality); 
+
+            const compressPDF = async () => {
+                if (!file) return;
+                
+                // STRICT CHECK: Ensure fields are filled
+                if (!firstName.trim() || !otherNames.trim() || !matricNo.trim()) {
+                    alert("⚠️ Action Required:\nPlease fill in your First Name, Other Names, and Matric Number before compressing.");
+                    return;
+                }
+                
+                setStatus('processing');
+                setProgress(0);
+
+                try {
+                    const fileData = await file.arrayBuffer();
+                    const pdf = await pdfjsLib.getDocument(fileData).promise;
+                    const totalPages = pdf.numPages;
+                    
+                    const { jsPDF } = window.jspdf;
+                    const newPdf = new jsPDF();
+
+                    for (let i = 1; i <= totalPages; i++) {
+                        setProgress(Math.round(((i - 1) / totalPages) * 100));
+                        
+                        const page = await pdf.getPage(i);
+                        const viewport = page.getViewport({ scale: 1.5 });
+
+                        const canvas = document.createElement('canvas');
+                        const context = canvas.getContext('2d');
+                        canvas.height = viewport.height;
+                        canvas.width = viewport.width;
+
+                        await page.render({ canvasContext: context, viewport: viewport }).promise;
+
+                        const imgData = canvas.toDataURL('image/jpeg', quality);
+
+                        if (i > 1) newPdf.addPage();
+                        const pdfWidth = newPdf.internal.pageSize.getWidth();
+                        const pdfHeight = newPdf.internal.pageSize.getHeight();
+                        newPdf.addImage(imgData, 'JPEG', 0, 0, pdfWidth, pdfHeight);
+                    }
+
+                    const outputBlob = newPdf.output('blob');
+                    setNewSize(outputBlob.size);
+                    setCompressedPdf(outputBlob);
+                    setStatus('done');
+                    setProgress(100);
+
+                } catch (error) {
+                    console.error(error);
+                    alert("Error compressing. File might be password protected.");
+                    setStatus('idle');
+                }
+            };
+
+            const downloadFile = () => {
+                if (!compressedPdf) return;
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(compressedPdf);
+                link.download = `${finalFileName}.pdf`;
+                link.click();
+                
+                // NEW: Alert after download
+                setTimeout(() => {
+                    alert("✅ File saved successfully!\n\nPlease check your device's 'Downloads' folder.");
+                }, 500);
+            };
+
+            // Helper to check if form is valid
+            const isFormValid = firstName.trim() && otherNames.trim() && matricNo.trim();
+
+            return (
+                <div className="min-h-screen flex flex-col items-center justify-center p-4">
+                    <div className="bg-white w-full max-w-lg rounded-3xl shadow-2xl p-8 border border-slate-100 mb-8">
+                        
+                        {/* Header */}
+                        <div className="text-center mb-8">
+                            <div className="w-16 h-16 bg-rose-500 rounded-2xl flex items-center justify-center text-white mx-auto mb-4 shadow-lg shadow-rose-200">
+                                <Icon name="file-badge-2" size={32} />
+                            </div>
+                            <h1 className="text-2xl font-bold text-slate-800">Student PDF Compressor</h1>
+                            <p className="text-slate-400">Compress & Rename for Submission</p>
+                        </div>
+
+                        {/* 1. Upload Section */}
+                        {status === 'idle' && !compressedPdf && (
+                            <div className="space-y-6">
+                                {!file ? (
+                                    <label className="block w-full border-2 border-dashed border-slate-200 rounded-2xl p-10 text-center cursor-pointer hover:bg-slate-50 transition-all group">
+                                        <input type="file" onChange={handleFileChange} className="hidden" accept=".pdf" />
+                                        <div className="text-slate-300 group-hover:text-rose-500 transition-colors mx-auto mb-3 w-fit"><Icon name="upload-cloud" size={40} /></div>
+                                        <span className="text-sm font-bold text-slate-600 block">Tap to Select PDF</span>
+                                        <p className="text-xs text-slate-400 mt-1">Max size: 4.5 MB</p>
+                                    </label>
+                                ) : (
+                                    <div className="bg-slate-50 p-4 rounded-xl flex items-center gap-3 border border-slate-100">
+                                        <div className="text-rose-500 bg-rose-50 p-2 rounded-lg"><Icon name="file-text" /></div>
+                                        <div className="flex-1 overflow-hidden">
+                                            <p className="font-bold text-sm truncate text-slate-700">{file.name}</p>
+                                            <p className="text-xs text-slate-400 font-mono">{formatBytes(originalSize)}</p>
+                                        </div>
+                                        <button onClick={() => setFile(null)} className="text-slate-400 hover:text-rose-500"><Icon name="x" size={20} /></button>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {/* 2. Details & Settings */}
+                        {file && status === 'idle' && !compressedPdf && (
+                            <div className="space-y-5 animate-fade-in mt-6">
+                                <div className="grid grid-cols-2 gap-4">
+                                    <div className="col-span-2 sm:col-span-1">
+                                        <label className="text-xs font-bold text-slate-400 uppercase mb-1 ml-1 block">First Name <span className="text-rose-500">*</span></label>
+                                        <input type="text" placeholder="Adelakun" value={firstName} onChange={(e) => setFirstName(e.target.value)} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 font-medium outline-none focus:ring-2 focus:ring-rose-500/20" />
+                                    </div>
+                                    <div className="col-span-2 sm:col-span-1">
+                                        <label className="text-xs font-bold text-slate-400 uppercase mb-1 ml-1 block">Other Names <span className="text-rose-500">*</span></label>
+                                        <input type="text" placeholder="Abdulsalam" value={otherNames} onChange={(e) => setOtherNames(e.target.value)} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 font-medium outline-none focus:ring-2 focus:ring-rose-500/20" />
+                                    </div>
+                                    <div className="col-span-2">
+                                        <label className="text-xs font-bold text-slate-400 uppercase mb-1 ml-1 block">Matric Number <span className="text-rose-500">*</span></label>
+                                        <input type="text" placeholder="250405010047" value={matricNo} onChange={(e) => setMatricNo(e.target.value)} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 font-medium outline-none focus:ring-2 focus:ring-rose-500/20 font-mono tracking-wide" />
+                                    </div>
+                                </div>
+
+                                <div className="bg-blue-50 text-blue-700 px-4 py-3 rounded-xl text-xs font-mono border border-blue-100 flex items-center gap-2">
+                                    <Icon name="file-output" size={16} />
+                                    <span className="truncate">{finalFileName}.pdf</span>
+                                </div>
+
+                                <div className="pt-4 border-t border-slate-100">
+                                    <div className="flex justify-between items-end mb-2">
+                                        <label className="text-xs font-bold text-slate-400 uppercase">Target Size</label>
+                                        <span className="text-sm font-bold text-rose-500 bg-rose-50 px-2 py-1 rounded-lg">
+                                            Approx. {formatBytes(estimatedSize)}
+                                        </span>
+                                    </div>
+                                    
+                                    <input 
+                                        type="range" 
+                                        min="0.1" 
+                                        max="1.0" 
+                                        step="0.05" 
+                                        value={quality} 
+                                        onChange={(e) => setQuality(parseFloat(e.target.value))}
+                                        className="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-rose-500"
+                                    />
+                                    <div className="flex justify-between text-[10px] text-slate-400 mt-1 font-bold uppercase">
+                                        <span>Smallest ({Math.round(quality*100)}%)</span>
+                                        <span>Best Quality</span>
+                                    </div>
+                                </div>
+
+                                <button 
+                                    onClick={compressPDF} 
+                                    disabled={!isFormValid} 
+                                    className={`w-full font-bold py-4 rounded-xl shadow-lg transition-all active:scale-95 mt-4 flex items-center justify-center gap-2
+                                        ${isFormValid 
+                                            ? 'bg-slate-900 hover:bg-slate-800 text-white shadow-slate-200' 
+                                            : 'bg-slate-200 text-slate-400 cursor-not-allowed shadow-none'}`}
+                                >
+                                    {!isFormValid && <Icon name="lock" size={16} />}
+                                    Compress & Rename
+                                </button>
+                            </div>
+                        )}
+
+                        {/* 3. Processing */}
+                        {status === 'processing' && (
+                            <div className="text-center py-12">
+                                <div className="relative w-16 h-16 mx-auto mb-4">
+                                    <div className="absolute inset-0 border-4 border-slate-100 rounded-full"></div>
+                                    <div className="absolute inset-0 border-4 border-rose-500 border-t-transparent rounded-full animate-spin"></div>
+                                </div>
+                                <h3 className="font-bold text-slate-700 text-lg">Optimizing Pages...</h3>
+                                <p className="text-sm text-slate-400 mt-1">{progress}% complete</p>
+                            </div>
+                        )}
+
+                        {/* 4. Success */}
+                        {status === 'done' && (
+                            <div className="text-center space-y-6 animate-fade-in">
+                                <div className="bg-emerald-50 text-emerald-700 p-6 rounded-2xl border border-emerald-100">
+                                    <div className="mx-auto w-10 h-10 bg-emerald-100 rounded-full flex items-center justify-center mb-3">
+                                        <Icon name="check" size={20} />
+                                    </div>
+                                    <p className="text-xs font-bold uppercase tracking-wide opacity-70 mb-1">Ready for Submission</p>
+                                    <div className="flex justify-center items-baseline gap-2 text-2xl font-bold">
+                                        {formatBytes(newSize)}
+                                        <span className="text-sm font-normal text-emerald-500 line-through decoration-emerald-500/50">{formatBytes(originalSize)}</span>
+                                    </div>
+                                </div>
+
+                                <button onClick={downloadFile} className="w-full bg-emerald-500 hover:bg-emerald-600 text-white font-bold py-4 rounded-xl shadow-lg shadow-emerald-200 transition-all active:scale-95 flex items-center justify-center gap-2">
+                                    <Icon name="download" /> Save File
+                                </button>
+
+                                <button onClick={() => { setFile(null); setStatus('idle'); setCompressedPdf(null); }} className="text-sm text-slate-400 hover:text-slate-600 font-bold px-4 py-2 rounded-lg hover:bg-slate-50 transition-colors">
+                                    Start Over
+                                </button>
+                            </div>
+                        )}
+                        
+                        {/* FOOTER */}
+                        <div className="mt-8 pt-6 border-t border-slate-100 text-center">
+                            <p className="text-xs text-slate-500 font-medium mb-3">
+                                Do you have any suggestions for academic purposes or want to create a simple website? 
+                            </p>
+                            <a 
+                                href="https://wa.me/2349042427548" 
+                                target="_blank" 
+                                rel="noreferrer" 
+                                className="inline-flex items-center gap-2 bg-slate-800 text-white px-4 py-2 rounded-full text-xs font-bold hover:bg-emerald-600 transition-all shadow-sm hover:shadow-md"
+                            >
+                                <Icon name="message-circle" size={14} /> Reach out to me on WhatsApp
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<PDFCompressor />);
+    </script>
+</body>
+</html>
